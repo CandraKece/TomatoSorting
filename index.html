@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard IoT Pemilah Tomat</title>
+    
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;800&display=swap" rel="stylesheet">
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js"></script>
+
+    <style>
+        :root {
+            --bg-color: #f4f7fa;
+            --text-main: #2c3e50;
+            --card-hijau: #2ecc71;
+            --card-oren: #e67e22;
+            --card-merah: #e74c3c;
+            --card-total: #34495e;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: 'Poppins', sans-serif;
+        }
+
+        body {
+            background-color: var(--bg-color);
+            color: var(--text-main);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        /* --- Header Styling --- */
+        header {
+            text-align: center;
+            margin-bottom: 40px;
+            margin-top: 20px;
+        }
+
+        header h1 {
+            font-size: 2.5rem;
+            color: var(--text-main);
+            margin-bottom: 5px;
+        }
+
+        header p {
+            color: #7f8c8d;
+            font-size: 1.1rem;
+        }
+
+        .status-badge {
+            display: inline-block;
+            margin-top: 15px;
+            padding: 8px 20px;
+            border-radius: 20px;
+            font-weight: 600;
+            font-size: 0.9rem;
+            background-color: #e74c3c; /* Default merah (Disconnected) */
+            color: white;
+            transition: background-color 0.3s;
+        }
+
+        /* --- Dashboard Grid --- */
+        .dashboard-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+            gap: 20px;
+            width: 100%;
+            max-width: 1000px;
+        }
+
+        /* --- Card Styling --- */
+        .card {
+            background: white;
+            border-radius: 15px;
+            padding: 30px 20px;
+            text-align: center;
+            box-shadow: 0 8px 20px rgba(0,0,0,0.05);
+            transition: transform 0.3s, box-shadow 0.3s;
+            border-top: 5px solid;
+        }
+
+        .card:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 12px 25px rgba(0,0,0,0.1);
+        }
+
+        .card-hijau { border-color: var(--card-hijau); }
+        .card-oren { border-color: var(--card-oren); }
+        .card-merah { border-color: var(--card-merah); }
+        .card-total { border-color: var(--card-total); }
+
+        .card h2 {
+            font-size: 1.2rem;
+            color: #7f8c8d;
+            margin-bottom: 10px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        .card .value {
+            font-size: 4rem;
+            font-weight: 800;
+        }
+
+        .val-hijau { color: var(--card-hijau); }
+        .val-oren { color: var(--card-oren); }
+        .val-merah { color: var(--card-merah); }
+        .val-total { color: var(--card-total); }
+
+        /* --- Footer --- */
+        footer {
+            margin-top: auto;
+            padding-top: 40px;
+            color: #95a5a6;
+            font-size: 0.9rem;
+        }
+    </style>
+</head>
+<body>
+
+    <header>
+        <h1>Sistem Pemilah Tomat IoT</h1>
+        <p>Institut Teknologi Sumatera (ITERA)</p>
+        <div id="status-badge" class="status-badge">Menghubungkan ke Server...</div>
+    </header>
+
+    <main class="dashboard-grid">
+        <div class="card card-hijau">
+            <h2>Hijau (Mentah)</h2>
+            <div class="value val-hijau" id="val-hijau">0</div>
+        </div>
+
+        <div class="card card-oren">
+            <h2>Oren (Setengah)</h2>
+            <div class="value val-oren" id="val-oren">0</div>
+        </div>
+
+        <div class="card card-merah">
+            <h2>Merah (Matang)</h2>
+            <div class="value val-merah" id="val-merah">0</div>
+        </div>
+
+        <div class="card card-total">
+            <h2>Total Tomat</h2>
+            <div class="value val-total" id="val-total">0</div>
+        </div>
+    </main>
+
+    <footer>
+        &copy; 2026 - Tugas Akhir | Pemilah Tomat TCS3200 & ESP32
+    </footer>
+
+    <script>
+        // Konfigurasi HiveMQ Cloud
+        // PENTING: Untuk WebSockets di HiveMQ Cloud, port yang digunakan adalah 8884
+        const mqtt_server = "bd21864293564754b586676a3d86dc43.s1.eu.hivemq.cloud";
+        const mqtt_port = 8884; 
+        const mqtt_user = "admin_tomat";
+        const mqtt_pass = "TomatItera2026!";
+        const topic_data = "itera/tomat/data";
+
+        // Membuat Client ID acak untuk web browser
+        const clientID = "WebDashboard-" + Math.floor(Math.random() * 10000);
+        const client = new Paho.MQTT.Client(mqtt_server, mqtt_port, clientID);
+
+        // Menyiapkan Callback
+        client.onConnectionLost = onConnectionLost;
+        client.onMessageArrived = onMessageArrived;
+
+        // Opsi Koneksi (Wajib menggunakan SSL/TLS untuk HiveMQ Cloud)
+        const options = {
+            useSSL: true,
+            userName: mqtt_user,
+            password: mqtt_pass,
+            onSuccess: onConnect,
+            onFailure: doFail
+        };
+
+        // Memulai Koneksi
+        console.log("Mencoba menghubungkan ke broker...");
+        client.connect(options);
+
+        // Fungsi jika koneksi berhasil
+        function onConnect() {
+            console.log("Berhasil terhubung ke MQTT!");
+            
+            // Ubah badge status menjadi hijau
+            const badge = document.getElementById("status-badge");
+            badge.innerText = "Terhubung (Live)";
+            badge.style.backgroundColor = "#2ecc71";
+
+            // Subscribe ke topik data ESP32
+            client.subscribe(topic_data);
+        }
+
+        // Fungsi jika koneksi gagal
+        function doFail(e) {
+            console.error("Gagal terhubung ke MQTT", e);
+            const badge = document.getElementById("status-badge");
+            badge.innerText = "Gagal Terhubung";
+            badge.style.backgroundColor = "#e74c3c";
+        }
+
+        // Fungsi jika koneksi terputus di tengah jalan
+        function onConnectionLost(responseObject) {
+            if (responseObject.errorCode !== 0) {
+                console.error("Koneksi terputus: " + responseObject.errorMessage);
+                const badge = document.getElementById("status-badge");
+                badge.innerText = "Koneksi Terputus - Refresh Ulang";
+                badge.style.backgroundColor = "#e74c3c";
+            }
+        }
+
+        // Fungsi yang dijalankan ketika ada data JSON masuk dari ESP32
+        function onMessageArrived(message) {
+            console.log("Data baru masuk: " + message.payloadString);
+            
+            try {
+                // Parsing data JSON (mengubah teks menjadi objek JS)
+                const data = JSON.parse(message.payloadString);
+                
+                // Update angka di layar HTML
+                // Pastikan key "hijau", "oren", dll sesuai dengan yang dikirim ESP32
+                if(data.hijau !== undefined) document.getElementById("val-hijau").innerText = data.hijau;
+                if(data.oren !== undefined) document.getElementById("val-oren").innerText = data.oren;
+                if(data.merah !== undefined) document.getElementById("val-merah").innerText = data.merah;
+                if(data.total !== undefined) document.getElementById("val-total").innerText = data.total;
+                
+            } catch (e) {
+                console.error("Format data bukan JSON yang valid!", e);
+            }
+        }
+    </script>
+</body>
+</html>
